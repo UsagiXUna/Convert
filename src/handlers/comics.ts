@@ -1,7 +1,7 @@
 // file: comics.ts
 
 import type { FileData, FileFormat, FormatHandler } from "../FormatHandler.ts";
-import CommonFormats from "src/CommonFormats.ts";
+import CommonFormats, { Category } from "src/CommonFormats.ts";
 
 import {
   createTar,
@@ -14,11 +14,10 @@ import {
 import JSZip from "jszip";
 
 const image_list = ["png","jpg","webp","bmp","tiff","gif"];
-const archives_list = ["zip","cbz","tar","cbt"];
+const archives_list = ["zip","cbz","tar","cbt","rar","cbr","7z","cb7"];
 
-class comicsHandler implements FormatHandler {
-
-    public name: string = "comics";
+export class comicsZipHandler implements FormatHandler {
+    public name: string = "comicsZip";
     public supportedFormats?: FileFormat[];
     public ready: boolean = false;
 
@@ -33,17 +32,6 @@ class comicsHandler implements FormatHandler {
             
             CommonFormats.ZIP.supported("zip", true, true),
             {
-                name: "Tape Archive",
-                format: "tar",
-                extension: "tar",
-                mime: "application/x-tar",
-                from: true,
-                to: true,
-                internal: "tar",
-                category: ["archive"],
-            },
-            
-            {
                 name: "Comic Book Archive (ZIP)",
                 format: "cbz",
                 extension: "cbz",
@@ -51,19 +39,8 @@ class comicsHandler implements FormatHandler {
                 from: true,
                 to: true,
                 internal: "cbz",
-                category: ["archive"],
-                lossless: true,
-            },
-            {
-                name: "Comic Book Archive (TAR)",
-                format: "cbt",
-                extension: "cbt",
-                mime: "application/vnd.comicbook+tar",
-                from: true,
-                to: true,
-                internal: "cbt",
-                category: ["archive"],
-                lossless: true,
+                category: Category.ARCHIVE,
+                lossless: false,
             },
         ];
 
@@ -135,13 +112,76 @@ class comicsHandler implements FormatHandler {
                 throw new Error("No applicable files to unzip found.");
             }
         }
-        // Pack a cbt with code from tar.ts
-        else if (image_list.includes(inputFormat.internal) && outputFormat.internal === "cbt") {
-            const bytes = createTar(
-                inputFiles.map(file => ({ name: "Page "+inputFiles.indexOf(file)+"."+inputFormat.extension, data: file.bytes })),
-                {},
-            );
-            outputFiles.push({ bytes: bytes, name: baseName + "." + outputFormat.extension });
+        else {
+            throw new Error("Invalid input-output.");
+        }
+        
+        return outputFiles;
+    }
+}
+
+export class comicsTarHandler implements FormatHandler {
+    public name: string = "comicsTar";
+    public supportedFormats?: FileFormat[];
+    public ready: boolean = false;
+
+    async init () {
+        this.supportedFormats = [
+            CommonFormats.PNG.supported("png", true, true),
+            CommonFormats.JPEG.supported("jpg", true, true),
+            CommonFormats.WEBP.supported("webp", true, true),
+            CommonFormats.BMP.supported("bmp", true, true),
+            CommonFormats.TIFF.supported("tiff", true, true),
+            CommonFormats.GIF.supported("gif", true, true),
+            
+            CommonFormats.TAR.supported("tar", true, true),
+            {
+                name: "Comic Book Archive (TAR)",
+                format: "cbt",
+                extension: "cbt",
+                mime: "application/vnd.comicbook+tar",
+                from: true,
+                to: true,
+                internal: "cbt",
+                category: Category.ARCHIVE,
+                lossless: false,
+            },
+        ];
+
+        this.ready = true;
+    }
+
+    async doConvert (
+        inputFiles: FileData[],
+        inputFormat: FileFormat,
+        outputFormat: FileFormat
+    ): Promise<FileData[]> {
+        const outputFiles: FileData[] = [];
+        
+        // Base name for imgs -> archive
+        const baseName = inputFiles[0].name.replace("_0."+inputFormat.extension,"."+inputFormat.extension).split(".").slice(0, -1).join(".");
+        
+        // Single-gif catching
+        if (inputFormat.internal === "gif" && (archives_list.includes(outputFormat.internal)) && inputFiles.length === 1) {
+            throw new Error("User probably intends for an archive of video/gif frames; abort.");
+        }
+        
+        // Pack a tar/cbt with code from tar.ts
+        if (image_list.includes(inputFormat.internal) && (outputFormat.internal === "cbt" || outputFormat.internal === "tar")) {
+            if (outputFormat.internal === "cbt") {
+                const bytes = createTar(
+                    inputFiles.map(file => ({ name: "Page "+inputFiles.indexOf(file)+"."+inputFormat.extension, data: file.bytes })),
+                    {},
+                );
+                outputFiles.push({ bytes: bytes, name: baseName + "." + outputFormat.extension });
+            }
+            else {
+                const bytes = createTar(
+                    inputFiles.map(file => ({ name: file.name, data: file.bytes })),
+                    {},
+                );
+                outputFiles.push({ bytes: bytes, name: baseName + "." + outputFormat.extension });
+            }
         }
         // Unpack a tar/cbt with code from tar.ts
         else if ((inputFormat.internal === "cbt" || inputFormat.internal === "tar") && image_list.includes(outputFormat.internal)) {
@@ -172,12 +212,6 @@ class comicsHandler implements FormatHandler {
                 throw new Error("No applicable files to unpack found.");
             }
         }
-        // Renaming interchangeable formats. Note that any valid "comic book" archive can be guaranteed as a valid standard archive, but not every valid archive can be a valid comic book archive. Thus, we only allow renaming from comic book to non-comic book formats.
-        else if ((inputFormat.internal === "cbz" && outputFormat.internal === "zip") || (inputFormat.internal === "cbt" && outputFormat.internal === "tar")) {
-            for (const file of inputFiles) {
-                outputFiles.push({ bytes: file.bytes, name: file.name.split(".").slice(0, -1).join(".") + "." + outputFormat.extension });
-            }
-        }
         else {
             throw new Error("Invalid input-output.");
         }
@@ -185,5 +219,3 @@ class comicsHandler implements FormatHandler {
         return outputFiles;
     }
 }
-
-export default comicsHandler;
